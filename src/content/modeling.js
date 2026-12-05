@@ -10,6 +10,28 @@ const REVIEWS = `CREATE TABLE reviews (
   created_at  TEXT NOT NULL DEFAULT (date('now'))
 );`;
 
+// A tiny two-table schema for the foreign-key lesson, built fresh in each step.
+const TEAMS = `CREATE TABLE teams (
+  id   INTEGER PRIMARY KEY,
+  name TEXT NOT NULL
+);`;
+const MEMBERS = (onDelete) => `CREATE TABLE members (
+  id      INTEGER PRIMARY KEY,
+  name    TEXT NOT NULL,
+  team_id INTEGER REFERENCES teams(id) ON DELETE ${onDelete}
+);`;
+const TEAM_ROWS = "INSERT INTO teams VALUES (1, 'Search'), (2, 'Billing'), (3, 'Growth');\nINSERT INTO members VALUES (1, 'Ana', 1), (2, 'Bo', 2), (3, 'Cy', 2), (4, 'Di', 3), (5, 'Ed', 1);";
+const FK_BASE = (onDelete = 'CASCADE') => `PRAGMA foreign_keys = ON;\n${TEAMS}\n${MEMBERS(onDelete)}\n${TEAM_ROWS}`;
+const MEMBER_LINKS = { from: 0, to: 1, sql: 'SELECT id, team_id FROM members WHERE team_id IS NOT NULL' };
+
+const TYPES_SQL = `SELECT CAST(0.1 + 0.2 - 0.3 AS TEXT) AS leftover,
+       0.1 + 0.2 = 0.3              AS is_equal,
+       (10 + 20) / 100.0            AS cents_to_dollars,
+       '10' = 10                    AS text_equals_int,
+       typeof(amount)               AS stored_as
+FROM orders
+WHERE id = 103;`;
+
 export default {
   id: 'modeling',
   title: 'Data Modeling',
@@ -95,6 +117,118 @@ VALUES (5, 9);`,
     },
 
     {
+      id: 'foreign-keys',
+      title: 'Foreign Keys & Cascades',
+      minutes: 12,
+      level: 'Intermediate',
+      summary: 'Make the database refuse orphans, and decide what happens when a parent row is deleted.',
+      concept: `
+        A **foreign key** says "this column must point at a row that exists in that table":
+
+        \`\`\`sql
+        team_id INTEGER REFERENCES teams(id)
+        \`\`\`
+
+        With it, the database rejects a member whose team doesn't exist. Without it, typos and half-finished deletes leave **orphans** behind (like order 108, which points at a customer who doesn't exist).
+
+        ### When the parent is deleted: ON DELETE
+        | Option | What happens to the children |
+        |---|---|
+        | \`NO ACTION\` / \`RESTRICT\` (default) | the delete is **refused** while children exist |
+        | \`CASCADE\` | the children are **deleted too** |
+        | \`SET NULL\` | the children stay, their reference becomes NULL |
+        | \`SET DEFAULT\` | the reference becomes the column's default |
+
+        Pick per relationship: \`order_items → orders\` is a natural CASCADE (items mean nothing without their order); \`orders → customers\` usually wants RESTRICT (keep the history; deactivate the customer instead). \`ON UPDATE CASCADE\` does the same for changed keys, though keys rarely change.
+
+        ### Practical notes
+        - SQLite only enforces foreign keys after \`PRAGMA foreign_keys = ON\` (per connection). Postgres and MySQL always do.
+        - Index the foreign key column: deletes and joins look rows up by it.
+        - Many apps **soft delete** (\`deleted_at\`) instead, so nothing cascades by accident.
+      `,
+      walk: {
+        rail: false,
+        badges: false,
+        sql: `PRAGMA foreign_keys = ON;
+
+${TEAMS}
+${MEMBERS('CASCADE')}
+
+DELETE FROM teams WHERE id = 2;`,
+        steps: [
+          {
+            lines: [3, 4, 5, 6, 7, 8, 9, 10, 11],
+            title: 'Members point at teams',
+            text: "Each member's `team_id` must match a team's `id`. The lines show the references.",
+            setup: FK_BASE(),
+            panels: [
+              { title: 'members', sql: 'SELECT * FROM members', hl: ['team_id'] },
+              { title: 'teams', sql: 'SELECT * FROM teams', hl: ['id'] },
+            ],
+            links: MEMBER_LINKS,
+          },
+          {
+            lines: [1],
+            title: 'Orphans are refused',
+            text: "There is no team 9, so the database rejects the insert. The bad row never gets in.",
+            setup: FK_BASE(),
+            attempt: { title: 'INSERT a member into team 9', sql: "INSERT INTO members VALUES (6, 'Fay', 9);" },
+            panels: [{ title: 'members (unchanged)', sql: 'SELECT * FROM members' }],
+          },
+          {
+            lines: [13],
+            title: 'Deleting team 2: who is affected?',
+            text: 'Billing has two members, Bo and Cy. What happens to them depends on `ON DELETE`. Faded rows are the ones about to go.',
+            setup: FK_BASE(),
+            panels: [
+              { title: 'members', sql: 'SELECT * FROM members', keep: 'team_id <> 2', hl: ['team_id'] },
+              { title: 'teams', sql: 'SELECT * FROM teams', keep: 'id <> 2' },
+            ],
+            links: MEMBER_LINKS,
+          },
+          {
+            lines: [10, 13],
+            title: 'CASCADE deletes them too',
+            text: 'One DELETE on teams removed three rows: the team and both of its members.',
+            setup: `${FK_BASE()}\nDELETE FROM teams WHERE id = 2;`,
+            panels: [
+              { title: 'members', sql: 'SELECT * FROM members', hl: ['team_id'] },
+              { title: 'teams', sql: 'SELECT * FROM teams' },
+            ],
+            links: MEMBER_LINKS,
+          },
+          {
+            lines: [10],
+            title: 'SET NULL keeps them, unassigned',
+            text: 'Same delete with `ON DELETE SET NULL`: Bo and Cy stay, with no team.',
+            setup: `${FK_BASE('SET NULL')}\nDELETE FROM teams WHERE id = 2;`,
+            panels: [
+              { title: 'members', sql: 'SELECT * FROM members', keep: 'team_id IS NOT NULL', hl: ['team_id'] },
+              { title: 'teams', sql: 'SELECT * FROM teams' },
+            ],
+            links: MEMBER_LINKS,
+          },
+        ],
+      },
+      problems: [
+        {
+          q: 'Create a `projects` table whose `owner_id` references `employees(id)` and becomes NULL if that employee is deleted.',
+          answer: 'CREATE TABLE projects (\n  id       INTEGER PRIMARY KEY,\n  name     TEXT NOT NULL,\n  owner_id INTEGER REFERENCES employees(id) ON DELETE SET NULL\n);',
+          check: 'SELECT "table", "from", "to", on_delete FROM pragma_foreign_key_list(\'projects\');',
+        },
+        {
+          q: 'Our saved `orders` table already breaks its foreign key once. Find the orphan orders.',
+          answer: 'SELECT o.id, o.customer_id\nFROM orders AS o\nLEFT JOIN customers AS c ON c.id = o.customer_id\nWHERE c.id IS NULL;',
+          why: 'SQLite can also list every violation for you: `PRAGMA foreign_key_check;`.',
+        },
+        {
+          q: 'Choose ON DELETE for: (a) `order_items.order_id → orders`, (b) `orders.customer_id → customers`.',
+          answerMd: '(a) **CASCADE**: an item has no meaning once its order is gone. (b) **RESTRICT** (the default): order history matters for accounting, so refuse to delete a customer who has orders, and deactivate them instead.',
+        },
+      ],
+    },
+
+    {
       id: 'relationships',
       title: 'Relationships & Normalization',
       minutes: 12,
@@ -174,6 +308,91 @@ GROUP BY o.id;`,
         {
           q: 'List each city with the names of the customers who live there, comma-separated.',
           answer: "SELECT city, GROUP_CONCAT(name, ', ') AS customers\nFROM customers\nWHERE city IS NOT NULL\nGROUP BY city;",
+        },
+      ],
+    },
+
+    {
+      id: 'types-keys',
+      title: 'Data Types & Choosing Keys',
+      minutes: 12,
+      level: 'Intermediate',
+      summary: "Pick types that can't drift, and keys that never need to change.",
+      concept: `
+        ### Types that bite
+        | Data | Use | Avoid |
+        |---|---|---|
+        | money | \`NUMERIC(12,2)\` / \`DECIMAL\`, or integer **cents** | \`FLOAT\` / \`REAL\`: 0.1 + 0.2 isn't 0.3 |
+        | counts, ids | \`INTEGER\` / \`BIGINT\` | text that looks like a number |
+        | timestamps | \`TIMESTAMPTZ\`, stored in **UTC** | local time without a zone |
+        | yes / no | \`BOOLEAN\` | \`'Y'\` / \`'N'\` strings |
+        | flexible attributes | \`JSONB\` (Postgres) | stuffing everything into JSON |
+
+        **SQLite is loosely typed**: a column's type is only a preference, so \`'10'\` and \`10\` can sit in the same column and compare as different. Declare tables \`STRICT\` to make SQLite reject wrong types.
+
+        ### Choosing a primary key
+        - **Surrogate key** (\`id INTEGER PRIMARY KEY\` / \`BIGSERIAL\`): meaningless, never changes. The default choice.
+        - **Natural key** (email, ISBN): has meaning, but meanings change. Keep it \`UNIQUE\`, not the primary key.
+        - **UUID**: unguessable and creatable anywhere (handy for public URLs and distributed systems). Prefer time-ordered **UUIDv7** over random v4 so new rows land at the end of the index.
+        - **Composite key** for bridge tables: \`PRIMARY KEY (order_id, product_id)\`.
+
+        > Sequential ids in public URLs let anyone guess \`/orders/1001\`, \`/orders/1002\`… Use a UUID or slug for anything exposed, and check permissions anyway.
+      `,
+      walk: {
+        rail: false,
+        sql: TYPES_SQL,
+        steps: [
+          {
+            lines: [1],
+            title: 'Floats are approximations',
+            text: '`0.1 + 0.2 - 0.3` should be exactly 0. Instead a tiny leftover remains, because 0.1 and 0.2 have no exact binary form.',
+            result: true,
+            resultOpts: { hl: ['leftover'] },
+          },
+          {
+            lines: [2],
+            title: 'So equality fails',
+            text: '`0.1 + 0.2 = 0.3` is **0** (false). A float total can be a fraction of a cent off, which is why money never goes in FLOAT or REAL.',
+            result: true,
+            resultOpts: { hl: ['is_equal'] },
+          },
+          {
+            lines: [3],
+            title: 'Store cents, convert for display',
+            text: 'Keep money as whole cents (10 and 20), add exactly, and divide by 100 only when showing it. DECIMAL types do the same job.',
+            result: true,
+            resultOpts: { hl: ['cents_to_dollars'] },
+          },
+          {
+            lines: [4],
+            title: "Text isn't a number",
+            text: "`'10' = 10` is **0** in SQLite: one is text, one is an integer. Postgres refuses to compare them at all. Store numbers as numbers.",
+            result: true,
+            resultOpts: { hl: ['text_equals_int'] },
+          },
+          {
+            lines: [5],
+            title: 'What SQLite actually stored',
+            text: "`typeof()` shows the storage class of the value: `real` for 75.5. SQLite lets any column hold any type unless the table is `STRICT`.",
+            result: true,
+            resultOpts: { hl: ['stored_as'] },
+          },
+        ],
+      },
+      problems: [
+        {
+          q: 'Show every order amount converted to whole cents as an integer.',
+          answer: 'SELECT id, amount, CAST(ROUND(amount * 100) AS INTEGER) AS amount_cents\nFROM orders;',
+        },
+        {
+          q: 'Create a STRICT table `payments` with an id and a required integer `amount_cents`, and insert one payment of 1999 cents.',
+          answer: 'CREATE TABLE payments (\n  id           INTEGER PRIMARY KEY,\n  amount_cents INTEGER NOT NULL\n) STRICT;\n\nINSERT INTO payments (amount_cents) VALUES (1999);',
+          check: 'SELECT * FROM payments;',
+          why: "Try inserting `'abc'` into it: a STRICT table refuses with \"cannot store TEXT value in INTEGER column\". A normal SQLite table would quietly accept it.",
+        },
+        {
+          q: 'Pick primary keys for: (a) `users` with an email, (b) `order_items`, (c) share links that appear in public URLs.',
+          answerMd: '(a) A surrogate `id`, plus `email UNIQUE`: people change emails. (b) The composite `(order_id, product_id)`. (c) A random UUID or slug, so links can\'t be guessed by counting.',
         },
       ],
     },

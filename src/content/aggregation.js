@@ -1,5 +1,7 @@
 // Module: Aggregation (shared by every track)
 
+const JOINED_COUNT = 'SELECT c.id AS cid, c.name, o.id AS order_id FROM customers c LEFT JOIN orders o ON o.customer_id = c.id ORDER BY c.id, o.id';
+
 export default {
   id: 'aggregation',
   title: 'Aggregation',
@@ -82,6 +84,98 @@ FROM customers;`,
         {
           q: 'How many different customers have placed an order?',
           answer: 'SELECT COUNT(DISTINCT customer_id) AS buyers\nFROM orders;',
+        },
+      ],
+    },
+
+    {
+      id: 'count-variants',
+      title: 'COUNT(*) vs COUNT(column)',
+      minutes: 9,
+      level: 'Intermediate',
+      summary: 'Counting rows and counting values are different questions, and LEFT JOIN is where it bites.',
+      concept: `
+        Three COUNTs answer three different questions:
+
+        | You write | It counts | NULLs |
+        |---|---|---|
+        | \`COUNT(*)\` (or \`COUNT(1)\`) | rows | counted |
+        | \`COUNT(col)\` | rows where \`col\` has a value | skipped |
+        | \`COUNT(DISTINCT col)\` | different values of \`col\` | skipped |
+
+        On a tidy table they often agree, so the difference stays hidden until NULLs turn up. The classic place is a **LEFT JOIN**: a customer with no orders still produces one row, with NULL in every order column.
+
+        - \`COUNT(*)\` counts that made-up row, so the customer "has 1 order".
+        - \`COUNT(o.id)\` skips the NULL, so the customer correctly has 0.
+
+        ### Counting only some rows
+        COUNT skips NULLs, so a CASE without an ELSE counts just the rows that match:
+        \`\`\`sql
+        COUNT(CASE WHEN status = 'shipped' THEN 1 END) AS shipped
+        \`\`\`
+
+        > The same rule hides inside AVG: it divides by the number of non-NULL values, not by the number of rows.
+      `,
+      walk: {
+        sql: `SELECT c.name,
+       COUNT(*)    AS rows_joined,
+       COUNT(o.id) AS orders
+FROM customers AS c
+LEFT JOIN orders AS o ON o.customer_id = c.id
+GROUP BY c.id, c.name;`,
+        steps: [
+          {
+            lines: [4, 5],
+            clause: 'JOIN',
+            title: 'LEFT JOIN keeps everyone',
+            text: 'Farah and Hana have no orders, so each gets one row with NULL in `order_id`.',
+            panels: [{ title: 'joined', sql: JOINED_COUNT, group: 'cid', hl: ['order_id'] }],
+          },
+          {
+            lines: [6],
+            clause: 'GROUP BY',
+            title: 'One group per customer',
+            text: "Asha's group has three rows and Chen's two. Everyone else has one, and for Farah and Hana that one row is the NULL row.",
+            panels: [{ title: 'joined', sql: JOINED_COUNT, group: 'cid', hl: ['cid'] }],
+          },
+          {
+            lines: [2],
+            clause: 'SELECT',
+            title: 'COUNT(*) counts every row',
+            text: 'The NULL rows count too, so Farah and Hana each get **1**. Wrong, if the question was "how many orders?".',
+            panels: [{ title: 'joined', sql: JOINED_COUNT, group: 'cid', keep: '1 = 1', hl: ['name'] }],
+          },
+          {
+            lines: [3],
+            clause: 'SELECT',
+            title: 'COUNT(o.id) skips the NULLs',
+            text: 'Only rows with a real order id count, so Farah and Hana get **0**.',
+            panels: [{ title: 'joined', sql: JOINED_COUNT, group: 'cid', keep: 'order_id IS NOT NULL', hl: ['order_id'] }],
+          },
+          {
+            lines: [1, 2, 3],
+            clause: 'SELECT',
+            title: 'Two counts, side by side',
+            text: 'They agree for everyone who ordered, and differ exactly where the LEFT JOIN made up a row.',
+            result: true,
+            resultOpts: { key: 'name', hl: ['rows_joined', 'orders'] },
+          },
+        ],
+      },
+      problems: [
+        {
+          q: 'In one row, count all customers and the customers who have a city.',
+          answer: 'SELECT COUNT(*) AS customers, COUNT(city) AS with_city\nFROM customers;',
+        },
+        {
+          q: 'Count employees per department, including Legal with 0.',
+          hint: 'LEFT JOIN from departments, and count a column from employees.',
+          answer: 'SELECT d.name, COUNT(e.id) AS employees\nFROM departments AS d\nLEFT JOIN employees AS e ON e.dept_id = d.id\nGROUP BY d.id, d.name;',
+        },
+        {
+          q: 'For each customer who ordered, show their total orders and their shipped orders, without a WHERE.',
+          answer: "SELECT customer_id,\n       COUNT(*) AS orders,\n       COUNT(CASE WHEN status = 'shipped' THEN 1 END) AS shipped\nFROM orders\nGROUP BY customer_id;",
+          why: 'A WHERE on status would drop customers with no shipped orders entirely. Counting with CASE keeps every customer and just counts fewer rows.',
         },
       ],
     },

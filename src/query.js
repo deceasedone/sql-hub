@@ -18,6 +18,11 @@ const FUNCTIONS = new Set('COUNT SUM AVG MIN MAX ROW_NUMBER RANK COALESCE'.split
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 export function highlightSQL(line) {
+  // a -- comment (outside a string) runs to the end of the line
+  const at = line.indexOf('--');
+  if (at >= 0 && (line.slice(0, at).split("'").length - 1) % 2 === 0) {
+    return `${highlightSQL(line.slice(0, at))}<span class="tok-com">${esc(line.slice(at))}</span>`;
+  }
   return line.replace(
     /('(?:[^']|'')*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_][A-Za-z0-9_]*)|([^\sA-Za-z0-9_']+)|(\s+)/g,
     (match, str, num, word, punc) => {

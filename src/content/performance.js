@@ -2,6 +2,10 @@
 
 const PLAN = (sql) => `EXPLAIN QUERY PLAN ${sql}`;
 const IDX = 'CREATE INDEX idx_orders_customer ON orders (customer_id);';
+const IDX2 = 'CREATE INDEX idx_orders_status_date ON orders (status, order_date);';
+// what a (status, order_date) index looks like: sorted by status, then date
+const INDEX_VIEW = 'SELECT status, order_date, id AS row_id FROM orders ORDER BY status, order_date';
+const BOTH = "SELECT id, amount FROM orders WHERE status = 'shipped' AND order_date >= '2024-04-01'";
 
 export default {
   id: 'performance',
@@ -79,6 +83,102 @@ SELECT * FROM orders WHERE customer_id = 3;`,
         {
           q: "Rewrite `WHERE strftime('%Y', order_date) = '2024'` so an index on `order_date` could be used.",
           answer: "SELECT *\nFROM orders\nWHERE order_date >= '2024-01-01'\n  AND order_date <  '2025-01-01';",
+        },
+      ],
+    },
+
+    {
+      id: 'composite-indexes',
+      title: 'Composite Indexes & What Indexes Cost',
+      minutes: 13,
+      level: 'Advanced',
+      summary: 'Indexes on several columns, why column order matters, and the price every write pays.',
+      concept: `
+        A **composite index** covers several columns. It is sorted by the first column, then by the second **within** each value of the first, like a phone book sorted by surname, then first name.
+
+        \`\`\`sql
+        CREATE INDEX idx_orders_status_date ON orders (status, order_date);
+        \`\`\`
+
+        ### Column order is everything
+        - \`WHERE status = 'shipped' AND order_date >= …\`: both columns used. The matches sit next to each other in the index.
+        - \`WHERE status = 'shipped'\`: uses the first column. Fine.
+        - \`WHERE order_date >= …\` alone: can't use it. Dates are only sorted *within* each status, so matching rows are scattered.
+
+        Rule of thumb: **equality columns first, then the range or sort column.**
+
+        ### Covering indexes
+        If the index holds every column the query needs, the table is never read: the plan says **COVERING INDEX**.
+
+        ### What indexes cost
+        - Every INSERT, UPDATE and DELETE must update **every** index on the table.
+        - Each index takes disk and memory.
+        - An index on \`(a, b)\` already serves queries on \`a\` alone, so a separate index on \`a\` is usually wasted.
+
+        Add indexes for the queries you actually run, and remove ones nothing uses.
+      `,
+      walk: {
+        rail: false,
+        badges: false,
+        sql: `CREATE INDEX idx_orders_status_date
+  ON orders (status, order_date);
+
+EXPLAIN QUERY PLAN
+SELECT id, amount
+FROM orders
+WHERE status = 'shipped'
+  AND order_date >= '2024-04-01';`,
+        steps: [
+          {
+            lines: [1, 2],
+            title: 'Sorted by status, then by date',
+            text: 'Conceptually the index is this list: grouped by status, and in date order inside each group, each entry pointing at its row.',
+            panels: [{ title: 'idx_orders_status_date', sql: INDEX_VIEW, key: 'row_id', group: 'status', hl: ['status', 'order_date'] }],
+          },
+          {
+            lines: [7, 8],
+            title: 'The matches sit together',
+            text: "Shipped orders from April onwards form **one unbroken run** in the index. The database jumps to the start and reads until it leaves the run.",
+            panels: [{ title: 'idx_orders_status_date', sql: INDEX_VIEW, key: 'row_id', group: 'status', keep: "status = 'shipped' AND order_date >= '2024-04-01'", hl: ['status', 'order_date'] }],
+          },
+          {
+            lines: [4, 5, 6, 7, 8],
+            title: 'The plan uses both columns',
+            text: 'SEARCH on `status=?` and `order_date>?`: no scan.',
+            setup: IDX2,
+            attempt: { title: 'plan', sql: PLAN(BOTH) },
+          },
+          {
+            lines: [],
+            title: 'Date alone: scattered',
+            text: "Ask by date only and the matches are spread across every status group. The index can't jump to them, so the plan falls back to a SCAN.",
+            setup: IDX2,
+            attempt: { title: "plan for WHERE order_date >= '2024-04-01'", sql: PLAN("SELECT id, amount FROM orders WHERE order_date >= '2024-04-01'") },
+            panels: [{ title: 'idx_orders_status_date', sql: INDEX_VIEW, key: 'row_id', group: 'status', keep: "order_date >= '2024-04-01'", hl: ['order_date'] }],
+          },
+          {
+            lines: [],
+            title: 'Every write updates the index too',
+            text: "Order 105 ships. Besides changing the row, the database has to move its index entry from the pending group to the shipped group. Every index on the table pays this on every write.",
+            setup: `${IDX2}\nUPDATE orders SET status = 'shipped' WHERE id = 105;`,
+            panels: [{ title: 'idx_orders_status_date', sql: INDEX_VIEW, key: 'row_id', group: 'status', keep: 'row_id = 105', hl: ['status'] }],
+          },
+        ],
+      },
+      problems: [
+        {
+          q: 'Create the index that best serves `WHERE customer_id = ? ORDER BY order_date DESC`, and check the plan.',
+          answer: 'CREATE INDEX idx_orders_customer_date ON orders (customer_id, order_date);\nEXPLAIN QUERY PLAN\nSELECT * FROM orders WHERE customer_id = 1 ORDER BY order_date DESC;',
+          why: 'Equality column first, then the sort column. The index can be read backwards, so DESC needs no separate sort.',
+        },
+        {
+          q: "Make `SELECT order_date FROM orders WHERE status = 'shipped'` answerable from the index alone.",
+          answer: "CREATE INDEX idx_orders_status_date ON orders (status, order_date);\nEXPLAIN QUERY PLAN\nSELECT order_date FROM orders WHERE status = 'shipped';",
+          why: 'The plan says COVERING INDEX: both columns the query touches are in the index, so the table is never read.',
+        },
+        {
+          q: 'A table has three indexes: `(a)`, `(a, b)` and `(b)`. Which one is probably redundant?',
+          answerMd: '`(a)`: any query that could use it can use `(a, b)` instead, because `a` is its leftmost column. `(b)` is not redundant: `(a, b)` can\'t search by `b` alone.',
         },
       ],
     },
