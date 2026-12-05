@@ -3,7 +3,7 @@
 A personal SQL learning hub, from the first SELECT to window functions, query plans and vector search. Every lesson has three parts:
 
 1. **Concept**: the idea, the syntax and the traps.
-2. **Walkthrough**: the query on the left, the tables on the right. Each step lights up the line that runs, shows which rows are kept, dropped or grouped, and draws lines between rows that match across tables. Every line of the query is numbered by the order SQL actually runs it in.
+2. **Walkthrough**: the query on the left, the tables on the right (as flat tables or a 3D view). Each step lights up the line that runs and shows which rows are kept, dropped or grouped. Rows fly from table to table as the query moves them (into the result, into a new sort order), matching rows across tables are joined by lines, and hovering a row highlights everything it's connected to. Play steps through on its own; Replay re-runs the current step. Every line of the query is numbered by the order SQL actually runs it in.
 3. **Practice**: write your own query, run it, check it against the answer, or reveal the answer.
 
 Everything runs real SQL in the browser (SQLite via sql.js), so nothing needs a server.

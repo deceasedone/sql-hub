@@ -132,6 +132,10 @@ function walkHTML(lesson, si) {
     <section class="walk__right card" aria-label="Table visualization">
       <div class="walk__toolbar">
         <span class="eyebrow">${walk.rail === false ? 'What the database does' : 'Logical order of execution'}</span>
+        <div class="walk__ctrl">
+          <button class="icon-btn icon-btn--sm" type="button" data-act="replay" aria-label="Replay this step" title="Replay this step">${icon('replay')}</button>
+          <button class="icon-btn icon-btn--sm" type="button" data-act="play" aria-label="Play through the steps" aria-pressed="false" title="Play through the steps">${icon('play')}</button>
+        </div>
         <div class="seg seg--sm view-switch" role="radiogroup" aria-label="Visualization style">
           <button type="button" role="radio" data-view="3d" aria-checked="${store.view === '3d'}">${icon('cube')}3D</button>
           <button type="button" role="radio" data-view="tables" aria-checked="${store.view === 'tables'}">${icon('table')}Tables</button>
@@ -338,7 +342,8 @@ export function renderLesson(root, { lesson, track, list, tab, step }) {
   if (tab === 'walk') {
     const vz = root.querySelector('#vz');
     requestAnimationFrame(() => centerRail(root, false));
-    const draw = () => renderStep(vz, lesson.walk.steps[cur.si], { sql: lesson.walk.sql, mode: store.view === '3d' ? 'iso' : 'tables' });
+    const draw = () =>
+      renderStep(vz, lesson.walk.steps[cur.si], { sql: lesson.walk.sql, mode: store.view === '3d' ? 'iso' : 'tables', prev: lesson.walk.steps[cur.si - 1] });
     draw();
     root.querySelector('.view-switch').addEventListener('click', (e) => {
       const b = e.target.closest('[data-view]');
@@ -347,12 +352,58 @@ export function renderLesson(root, { lesson, track, list, tab, step }) {
       for (const x of root.querySelectorAll('.view-switch [data-view]')) x.setAttribute('aria-checked', String(x.dataset.view === store.view));
       draw();
     });
+    // Replay: show the step before, then animate into this one again.
+    const replay = async () => {
+      const prev = lesson.walk.steps[cur.si - 1];
+      if (!prev) {
+        vz.dataset.mode = ''; // force a fresh draw so everything animates in
+        draw();
+        return;
+      }
+      await renderStep(vz, prev, { sql: lesson.walk.sql, mode: store.view === '3d' ? 'iso' : 'tables', prev: lesson.walk.steps[cur.si - 2] });
+      setTimeout(draw, 650);
+    };
+
+    // Play: step forward on its own, like a slideshow, until the last step.
+    const auto = { timer: 0, expect: -1 };
+    const playBtn = root.querySelector('[data-act="play"]');
+    const stopPlay = () => {
+      clearInterval(auto.timer);
+      auto.timer = 0;
+      auto.expect = -1;
+      playBtn.innerHTML = icon('play');
+      playBtn.setAttribute('aria-pressed', 'false');
+      playBtn.setAttribute('aria-label', 'Play through the steps');
+    };
+    const tick = () => {
+      if (root.__lessonView?.id !== lesson.id || !root.contains(playBtn)) return stopPlay();
+      if (cur.si >= n - 1) return stopPlay();
+      auto.expect = cur.si + 1;
+      location.hash = `#/learn/${lesson.id}/walk/${cur.si + 2}`;
+    };
+    const startPlay = () => {
+      playBtn.innerHTML = icon('pause');
+      playBtn.setAttribute('aria-pressed', 'true');
+      playBtn.setAttribute('aria-label', 'Pause');
+      if (cur.si >= n - 1) {
+        auto.expect = 0;
+        location.hash = `#/learn/${lesson.id}/walk/1`;
+      }
+      auto.timer = setInterval(tick, 3600);
+    };
+    root.querySelector('.walk__ctrl').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]');
+      if (b?.dataset.act === 'replay') replay();
+      if (b?.dataset.act === 'play') (auto.timer ? stopPlay() : startPlay());
+    });
+
     root.__lessonView = {
       id: lesson.id,
       track: track.id,
       api,
       goto(next) {
         if (next === cur.si) return;
+        if (auto.timer && next !== auto.expect) stopPlay(); // you took over: stop playing
         cur.si = next;
         gotoStep(root, lesson, next);
         draw();
