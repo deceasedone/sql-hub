@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#F1F6F5" />
+    <meta name="description" content="A personal SQL learning hub: concepts, step-by-step table walkthroughs and practice problems, from basics to window functions, query plans and vector search." />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <title>SQL Hub · Learn SQL, step by step</title>
+    <script>
+      // Settle theme, style and palette before the first paint, so the page never flashes.
+      (function () {
+        var d = document.documentElement, theme = null, flavor = null, palette = null;
+        try {
+          theme = localStorage.getItem('sqllab:theme');
+          flavor = localStorage.getItem('sqllab:flavor');
+          palette = localStorage.getItem('sqlhub:palette');
+        } catch (e) {}
+        if (theme !== 'dark' && theme !== 'light') theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (flavor !== 'studio' && flavor !== 'notebook') flavor = 'studio';
+        if (palette !== 'reef' && palette !== 'paper') palette = 'reef';
+        d.dataset.theme = theme;
+        d.dataset.flavor = flavor;
+        d.dataset.palette = palette;
+      })();
+    </script>
+    <script type="module" src="/src/main.js"></script>
+  </head>
+  <body>
+    <div id="app"></div>
+    <noscript>
+      <p style="max-width: 520px; margin: 15vh auto; padding: 0 24px; font: 15px/1.5 system-ui, sans-serif">SQL Hub needs JavaScript to run. Please turn it on and reload.</p>
+    </noscript>
+  </body>
+</html>
